@@ -1,6 +1,7 @@
 package com.nebysse.minetomesh.capture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.nebysse.minetomesh.scene.ColorRgba;
@@ -73,6 +74,21 @@ class CoplanarQuadLayeringTest {
         assertEquals(second, result.quads().get(1));
         assertEquals(1, result.statistics().invalidNormals());
         assertEquals(0, result.statistics().offsetFaces());
+    }
+
+    @Test
+    void handlesEmptyAndSingleQuadInputsWithoutLayering() {
+        CoplanarQuadLayering.Result empty = CoplanarQuadLayering.apply(List.of());
+        assertTrue(empty.quads().isEmpty());
+        assertEquals(CoplanarQuadLayering.Statistics.ZERO, empty.statistics());
+
+        List<Vertex> single = quad(0.0F, Vec3f.UP);
+        CoplanarQuadLayering.Result singleResult = CoplanarQuadLayering.apply(List.of(single));
+        assertEquals(List.of(single), singleResult.quads());
+        assertEquals(CoplanarQuadLayering.Statistics.ZERO, singleResult.statistics());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> CoplanarQuadLayering.apply(List.of(single.subList(0, 3))));
     }
 
     private static List<Vertex> quad(float y, Vec3f normal) {

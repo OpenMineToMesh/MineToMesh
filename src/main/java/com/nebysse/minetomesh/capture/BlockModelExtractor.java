@@ -92,8 +92,9 @@ public final class BlockModelExtractor {
             BakedModel model = Minecraft.getInstance().getBlockRenderer().getBlockModel(state);
             ModelData data = model.getModelData(level, position, state, level.getModelData(position));
             long seed = state.getSeed(position);
-            RandomSource renderTypeRandom = RandomSource.create(seed);
-            var renderTypes = model.getRenderTypes(state, renderTypeRandom, data);
+            RandomSource random = RandomSource.create(seed);
+            var renderTypes = model.getRenderTypes(state, random, data);
+            PoseStack.Pose blockPose = null;
             for (RenderType renderType : renderTypes) {
                 RenderTypeInspector.Inspection inspection = RenderTypeInspector.inspect(renderType);
                 RenderTypeDescriptor descriptor = inspection.descriptor();
@@ -107,31 +108,46 @@ public final class BlockModelExtractor {
                     if (direction != null && !shouldRenderFace(level, selection, state, position, direction)) {
                         continue;
                     }
-                    RandomSource quadRandom = RandomSource.create();
-                    quadRandom.setSeed(seed);
+                    random.setSeed(seed);
                     List<BakedQuad> quads = model.getQuads(
-                            state, direction, quadRandom, data, renderType);
+                            state, direction, random, data, renderType);
                     for (BakedQuad quad : quads) {
+                        if (blockPose == null) {
+                            PoseStack poseStack = new PoseStack();
+                            Vec3 offset = state.getOffset(level, position);
+                            poseStack.translate(
+                                    position.getX() - selection.min().x() + offset.x,
+                                    position.getY() - selection.min().y() + offset.y,
+                                    position.getZ() - selection.min().z() + offset.z);
+                            blockPose = poseStack.last();
+                        }
                         pending.add(captureQuad(
-                                level, selection, state, position, objectId,
+                                level, selection, state, position, blockPose, objectId,
                                 descriptor, quad, diagnostics));
                     }
                 }
             }
-            CoplanarQuadLayering.Result layered = CoplanarQuadLayering.apply(
-                    pending.stream().map(PendingStream::vertices).toList());
-            for (int index = 0; index < pending.size(); index++) {
-                PendingStream source = pending.get(index);
-                pending.set(index, new PendingStream(
-                        source.material(), source.mode(),
-                        layered.quads().get(index), source.route()));
+            if (pending.size() >= 2) {
+                List<List<Vertex>> quadVertices = new ArrayList<>(pending.size());
+                for (PendingStream stream : pending) {
+                    quadVertices.add(stream.vertices());
+                }
+                CoplanarQuadLayering.Result layered = CoplanarQuadLayering.apply(quadVertices);
+                layeringStats = layered.statistics();
+                if (layeringStats.offsetFaces() > 0) {
+                    for (int index = 0; index < pending.size(); index++) {
+                        PendingStream source = pending.get(index);
+                        pending.set(index, new PendingStream(
+                                source.material(), source.mode(),
+                                layered.quads().get(index), source.route()));
+                    }
+                }
+                adjustments = GeometryAdjustmentStats.forBlock(
+                        objectId,
+                        layeringStats.coplanarGroups(),
+                        layeringStats.offsetFaces(),
+                        layeringStats.maxLayers());
             }
-            layeringStats = layered.statistics();
-            adjustments = GeometryAdjustmentStats.forBlock(
-                    objectId,
-                    layeringStats.coplanarGroups(),
-                    layeringStats.offsetFaces(),
-                    layeringStats.maxLayers());
         } catch (Exception exception) {
             diagnostics.add(new Diagnostic(
                     Diagnostic.Severity.FAILURE,
@@ -179,16 +195,11 @@ public final class BlockModelExtractor {
             Selection selection,
             BlockState state,
             BlockPos position,
+            PoseStack.Pose blockPose,
             String objectId,
             RenderTypeDescriptor descriptor,
             BakedQuad quad,
             List<Diagnostic> diagnostics) throws IOException {
-        PoseStack poseStack = new PoseStack();
-        Vec3 offset = state.getOffset(level, position);
-        poseStack.translate(
-                position.getX() - selection.min().x() + offset.x,
-                position.getY() - selection.min().y() + offset.y,
-                position.getZ() - selection.min().z() + offset.z);
         float red = 1.0F;
         float green = 1.0F;
         float blue = 1.0F;
@@ -203,7 +214,7 @@ public final class BlockModelExtractor {
         }
         CapturingVertexConsumer consumer = new CapturingVertexConsumer();
         consumer.putBulkData(
-                poseStack.last(),
+                blockPose,
                 quad,
                 new float[] {1.0F, 1.0F, 1.0F, 1.0F},
                 red,

@@ -171,11 +171,11 @@ public final class WandPayloads {
                 sendReject(player, wandId, validation.reasonKey());
                 return;
             }
-            ExportWandService.INSTANCE.setExportName(
-                    stack, ExportName.parse(payload.exportName()).value());
+            String exportName = ExportName.parse(payload.exportName()).value();
+            ExportWandService.INSTANCE.setExportName(stack, exportName);
             PacketDistributor.sendToPlayer(player, new ExportWandGrantedPayload(
                     wandId,
-                    payload.exportName(),
+                    exportName,
                     selection.pos1().orElseThrow(),
                     selection.pos2().orElseThrow(),
                     selection.selectionDimension().orElseThrow().toString(),
