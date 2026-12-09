@@ -3,6 +3,7 @@ package com.nebysse.minetomesh.capture;
 import com.nebysse.minetomesh.scene.Vec3f;
 import com.nebysse.minetomesh.scene.Vertex;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,18 +18,28 @@ public final class CoplanarQuadLayering {
 
     public static Result apply(List<List<Vertex>> quads) {
         Objects.requireNonNull(quads, "quads");
-        List<List<Vertex>> output = new ArrayList<>(quads.size());
+        int count = quads.size();
+        if (count == 0) {
+            return new Result(List.of(), Statistics.ZERO);
+        }
+        if (count == 1) {
+            List<Vertex> single = Objects.requireNonNull(quads.get(0), "quad");
+            if (single.size() != 4) {
+                throw new IllegalArgumentException("Coplanar layering requires four vertices");
+            }
+            return new Result(quads, Statistics.ZERO);
+        }
         Map<FaceGeometryKey, List<Integer>> groups = new LinkedHashMap<>();
-        for (int index = 0; index < quads.size(); index++) {
-            List<Vertex> quad = List.copyOf(quads.get(index));
+        for (int index = 0; index < count; index++) {
+            List<Vertex> quad = Objects.requireNonNull(quads.get(index), "quad");
             if (quad.size() != 4) {
                 throw new IllegalArgumentException("Coplanar layering requires four vertices");
             }
-            output.add(quad);
             groups.computeIfAbsent(FaceGeometryKey.of(quad), ignored -> new ArrayList<>())
                     .add(index);
         }
 
+        List<List<Vertex>> output = null;
         long groupCount = 0;
         long offsetFaces = 0;
         long invalidNormals = 0;
@@ -41,28 +52,39 @@ public final class CoplanarQuadLayering {
             maxLayers = Math.max(maxLayers, indices.size());
             for (int layer = 1; layer < indices.size(); layer++) {
                 int index = indices.get(layer);
-                Optional<Vec3f> normal = faceNormal(output.get(index));
+                List<Vertex> source = output != null ? output.get(index) : quads.get(index);
+                Optional<Vec3f> normal = faceNormal(source);
                 if (normal.isEmpty()) {
                     invalidNormals++;
                     continue;
                 }
+                if (output == null) {
+                    output = new ArrayList<>(quads);
+                }
                 float distance = layer * LAYER_OFFSET;
                 Vec3f direction = normal.orElseThrow();
-                output.set(index, output.get(index).stream().map(vertex -> {
-                    Vec3f position = vertex.position();
-                    return new Vertex(new Vec3f(
-                            position.x() + direction.x() * distance,
-                            position.y() + direction.y() * distance,
-                            position.z() + direction.z() * distance),
-                            vertex.normal(), vertex.uv(), vertex.color());
-                }).toList());
+                float dx = direction.x() * distance;
+                float dy = direction.y() * distance;
+                float dz = direction.z() * distance;
+                output.set(index, List.of(
+                        offsetVertex(source.get(0), dx, dy, dz),
+                        offsetVertex(source.get(1), dx, dy, dz),
+                        offsetVertex(source.get(2), dx, dy, dz),
+                        offsetVertex(source.get(3), dx, dy, dz)));
                 offsetFaces++;
             }
         }
         Statistics statistics = groupCount == 0
                 ? Statistics.ZERO
                 : new Statistics(groupCount, offsetFaces, maxLayers, invalidNormals);
-        return new Result(output, statistics);
+        return new Result(output != null ? output : quads, statistics);
+    }
+
+    private static Vertex offsetVertex(Vertex vertex, float dx, float dy, float dz) {
+        Vec3f position = vertex.position();
+        return new Vertex(
+                new Vec3f(position.x() + dx, position.y() + dy, position.z() + dz),
+                vertex.normal(), vertex.uv(), vertex.color());
     }
 
     private static Optional<Vec3f> faceNormal(List<Vertex> quad) {
@@ -119,13 +141,17 @@ public final class CoplanarQuadLayering {
         }
     }
 
-    private record FaceGeometryKey(List<PositionBits> positions) {
+    private record FaceGeometryKey(
+            PositionBits p0, PositionBits p1, PositionBits p2, PositionBits p3) {
         static FaceGeometryKey of(List<Vertex> quad) {
-            return new FaceGeometryKey(quad.stream()
-                    .map(Vertex::position)
-                    .map(PositionBits::of)
-                    .sorted()
-                    .toList());
+            PositionBits[] positions = {
+                PositionBits.of(quad.get(0).position()),
+                PositionBits.of(quad.get(1).position()),
+                PositionBits.of(quad.get(2).position()),
+                PositionBits.of(quad.get(3).position())
+            };
+            Arrays.sort(positions);
+            return new FaceGeometryKey(positions[0], positions[1], positions[2], positions[3]);
         }
     }
 
@@ -139,8 +165,13 @@ public final class CoplanarQuadLayering {
 
     public record Result(List<List<Vertex>> quads, Statistics statistics) {
         public Result {
-            quads = quads.stream().map(List::copyOf).toList();
+            Objects.requireNonNull(quads, "quads");
             Objects.requireNonNull(statistics, "statistics");
+            List<List<Vertex>> copy = new ArrayList<>(quads.size());
+            for (List<Vertex> quad : quads) {
+                copy.add(List.copyOf(quad));
+            }
+            quads = List.copyOf(copy);
         }
     }
 }
